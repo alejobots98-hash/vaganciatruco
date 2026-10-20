@@ -115,15 +115,11 @@ const METODOS_INTERMEDIARIOS = {
     alias: "vg.pepou",
   },
 
-  // NUEVO INTERMEDIARIO
-
   "587775871902023701": {
     banco: "Uala",
     nombre: "Marcos Agustín Zalazar",
     alias: "zalazaruala",
   },
-
-  // NUEVO INTERMEDIARIO: EMANUEL NAHIR SILVA
 
   "1243904670163013653": {
     banco: "Naranja X",
@@ -420,10 +416,6 @@ client.on("messageCreate", async (message) => {
 
   const comando = message.content.trim();
 
-  console.log(
-    `📩 Mensaje: "${comando}" | Canal: ${message.channel.id}`
-  );
-
   // ===================================================
   // !TRUCO
   // ===================================================
@@ -471,7 +463,6 @@ client.on("messageCreate", async (message) => {
       return;
     }
 
-    // Solo se permite ejecutar !close si el canal es de texto y empieza con el emoji 🃏
     if (
       message.channel.type !== ChannelType.GuildText ||
       !message.channel.name.startsWith("🃏")
@@ -494,14 +485,15 @@ client.on("messageCreate", async (message) => {
         "⏳ Guardando la transcripción y cerrando la mesa..."
       );
 
+      // OPTIMIZACIÓN DE MEMORIA RAM
       const attachment =
         await discordTranscripts.createTranscript(
           canalPartida,
           {
-            limit: -1,
+            limit: 100,
             fileName:
               `mesa-${canalPartida.id}-${Date.now()}.html`,
-            saveImages: true,
+            saveImages: false,
             poweredBy: false,
           }
         );
@@ -687,14 +679,15 @@ ${datosPago}
     });
 
     try {
+      // OPTIMIZACIÓN DE MEMORIA RAM
       const attachment =
         await discordTranscripts.createTranscript(
           canalDestino,
           {
-            limit: -1,
+            limit: 100,
             fileName:
               `mesa-${canalDestino.id}-${Date.now()}.html`,
-            saveImages: true,
+            saveImages: false,
             poweredBy: false,
           }
         );
