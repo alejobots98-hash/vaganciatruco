@@ -9,6 +9,7 @@ const {
   ButtonStyle,
   PermissionsBitField,
   ChannelType,
+  UserSelectMenuBuilder,
 } = require("discord.js");
 
 const discordTranscripts = require("discord-html-transcripts");
@@ -45,12 +46,22 @@ const LOG_CHANNEL_ID = "1486176116413825206";
 const URL_THUMBNAIL_PERSONALIZADO =
   "https://i.imgur.com/b7XMeUs.png";
 
+// Cantidad máxima de compañeros que puede agregar CADA jugador
+const MAX_COMPANEROS_POR_JUGADOR = 2;
+
 // =====================================================
 // MAPAS
 // =====================================================
 
 const estadosFilas = new Map();
 const filasIntermediarios = new Map();
+
+// canalId -> {
+//   jugadores: [id, id],
+//   intermediarioId: string | null,
+//   companeros: { [jugadorId]: [ids] }
+// }
+const mesasData = new Map();
 
 // =====================================================
 // EMOJIS
@@ -132,6 +143,12 @@ const METODOS_INTERMEDIARIOS = {
 // PERMISOS
 // =====================================================
 
+const PERMISOS_MESA = [
+  PermissionsBitField.Flags.ViewChannel,
+  PermissionsBitField.Flags.SendMessages,
+  PermissionsBitField.Flags.ReadMessageHistory,
+];
+
 function puedeCrearFila(member) {
   return (
     member.permissions.has(
@@ -148,6 +165,19 @@ function tienePermisoStaff(member) {
     ) ||
     member.roles.cache.has(STAFF_ROLE_ID) ||
     member.roles.cache.has(EXTRA_MOD_ROLE_ID)
+  );
+}
+
+// Solo el intermediario asignado a la mesa o un Administrador pueden cerrarla
+function puedeCerrarMesa(member, canalId) {
+  const mesa = mesasData.get(canalId);
+
+  return (
+    member.permissions.has(
+      PermissionsBitField.Flags.Administrator
+    ) ||
+    (mesa?.intermediarioId &&
+      mesa.intermediarioId === member.id)
   );
 }
 
@@ -472,9 +502,9 @@ client.on("messageCreate", async (message) => {
       );
     }
 
-    if (!tienePermisoStaff(message.member)) {
+    if (!puedeCerrarMesa(message.member, message.channel.id)) {
       return message.reply(
-        "❌ No tenés permiso para cerrar esta mesa."
+        "❌ Solo el intermediario de la mesa puede cerrarla."
       );
     }
 
@@ -526,6 +556,8 @@ client.on("messageCreate", async (message) => {
         canalPartida.id
       );
 
+      mesasData.delete(canalPartida.id);
+
       await canalPartida.send(
         "✅ Transcripción guardada. La mesa se cerrará en 3 segundos."
       );
@@ -562,7 +594,144 @@ client.on("messageCreate", async (message) => {
 // =====================================================
 
 client.on("interactionCreate", async (interaction) => {
+  // =================================================
+  // SELECTOR DE COMPAÑEROS
+  // =================================================
+
+  if (
+    interaction.isUserSelectMenu() &&
+    interaction.customId === "sel_companero"
+  ) {
+    const canal = interaction.channel;
+    const mesa = mesasData.get(canal.id);
+
+    if (!mesa || !mesa.jugadores.includes(interaction.user.id)) {
+      return interaction.reply({
+        content:
+          "❌ Solo los jugadores de esta mesa pueden agregar compañeros.",
+        ephemeral: true,
+      });
+    }
+
+    const propios = (mesa.companeros[interaction.user.id] ||= []);
+    const disponibles =
+      MAX_COMPANEROS_POR_JUGADOR - propios.length;
+
+    if (disponibles <= 0) {
+      return interaction.update({
+        content: `⚠️ Ya agregaste el máximo de ${MAX_COMPANEROS_POR_JUGADOR} compañeros.`,
+        components: [],
+      });
+    }
+
+    const agregados = [];
+    const rechazados = [];
+
+    for (const user of interaction.users.values()) {
+      const yaEstaAdentro =
+        mesa.jugadores.includes(user.id) ||
+        mesa.intermediarioId === user.id ||
+        Object.values(mesa.companeros).some((lista) =>
+          lista.includes(user.id)
+        );
+
+      if (
+        user.bot ||
+        yaEstaAdentro ||
+        agregados.length >= disponibles
+      ) {
+        rechazados.push(user.id);
+        continue;
+      }
+
+      try {
+        await canal.permissionOverwrites.create(user, {
+          ViewChannel: true,
+          SendMessages: true,
+          ReadMessageHistory: true,
+        });
+
+        propios.push(user.id);
+        agregados.push(user.id);
+      } catch (error) {
+        console.error(
+          "❌ Error al agregar compañero:",
+          error
+        );
+        rechazados.push(user.id);
+      }
+    }
+
+    await interaction.update({
+      content:
+        (agregados.length
+          ? `✅ Agregado(s): ${agregados
+              .map((id) => `<@${id}>`)
+              .join(", ")}`
+          : "⚠️ No se agregó a nadie.") +
+        (rechazados.length
+          ? `\n❌ No se pudo agregar (bot, ya estaba o límite): ${rechazados
+              .map((id) => `<@${id}>`)
+              .join(", ")}`
+          : ""),
+      components: [],
+    });
+
+    if (agregados.length) {
+      await canal
+        .send(
+          `➕ <@${interaction.user.id}> agregó a su equipo: ${agregados
+            .map((id) => `<@${id}>`)
+            .join(" ")}`
+        )
+        .catch(() => {});
+    }
+
+    return;
+  }
+
   if (!interaction.isButton()) return;
+
+  // =================================================
+  // BOTÓN AGREGAR COMPAÑERO
+  // =================================================
+
+  if (interaction.customId === "agregar_companero") {
+    const mesa = mesasData.get(interaction.channel.id);
+
+    if (!mesa || !mesa.jugadores.includes(interaction.user.id)) {
+      return interaction.reply({
+        content:
+          "❌ Solo los jugadores enfrentados pueden agregar compañeros.",
+        ephemeral: true,
+      });
+    }
+
+    const propios = mesa.companeros[interaction.user.id] || [];
+    const disponibles =
+      MAX_COMPANEROS_POR_JUGADOR - propios.length;
+
+    if (disponibles <= 0) {
+      return interaction.reply({
+        content: `⚠️ Ya agregaste el máximo de ${MAX_COMPANEROS_POR_JUGADOR} compañeros.`,
+        ephemeral: true,
+      });
+    }
+
+    return interaction.reply({
+      content: `👥 Elegí a tus compañeros (podés agregar ${disponibles} más):`,
+      components: [
+        new ActionRowBuilder().addComponents(
+          new UserSelectMenuBuilder()
+            .setCustomId("sel_companero")
+            .setPlaceholder("Seleccioná usuarios")
+            .setMinValues(1)
+            .setMaxValues(disponibles)
+        ),
+      ],
+      ephemeral: true,
+    });
+  }
 
   // =================================================
   // TOMAR FILA
@@ -601,6 +770,7 @@ client.on("interactionCreate", async (interaction) => {
       });
     }
 
+    // Se reserva la fila enseguida para evitar que dos la tomen a la vez
     fila.intermediarioId = interaction.user.id;
 
     const canalPartida =
@@ -610,12 +780,42 @@ client.on("interactionCreate", async (interaction) => {
 
     if (!canalPartida) {
       filasIntermediarios.delete(canalId);
+      mesasData.delete(canalId);
 
       return interaction.reply({
         content: "❌ El canal de la partida no existe.",
         ephemeral: true,
       });
     }
+
+    // El intermediario que la toma es el único (además de los
+    // jugadores) que puede ver el canal
+    try {
+      await canalPartida.permissionOverwrites.create(
+        interaction.user,
+        {
+          ViewChannel: true,
+          SendMessages: true,
+          ReadMessageHistory: true,
+        }
+      );
+    } catch (error) {
+      console.error(
+        "❌ Error al dar acceso al intermediario:",
+        error
+      );
+
+      fila.intermediarioId = null;
+
+      return interaction.reply({
+        content:
+          "❌ No pude darte acceso al canal. Intentá de nuevo.",
+        ephemeral: true,
+      });
+    }
+
+    const mesa = mesasData.get(canalId);
+    if (mesa) mesa.intermediarioId = interaction.user.id;
 
     await interaction.update({
       embeds: [
@@ -634,6 +834,8 @@ client.on("interactionCreate", async (interaction) => {
     const datosPago = crearDatosPago(intermediario);
 
     await canalPartida.send({
+      content: `<@${interaction.user.id}>`,
+
       embeds: [
         new EmbedBuilder()
           .setColor(0x00AE86)
@@ -664,9 +866,15 @@ ${datosPago}
   // =================================================
 
   if (interaction.customId === "cerrar_partida") {
-    if (!tienePermisoStaff(interaction.member)) {
+    if (
+      !puedeCerrarMesa(
+        interaction.member,
+        interaction.channel.id
+      )
+    ) {
       return interaction.reply({
-        content: "❌ No tenés permiso para cerrar la mesa.",
+        content:
+          "❌ Solo el intermediario de la mesa puede cerrarla.",
         ephemeral: true,
       });
     }
@@ -717,6 +925,8 @@ ${datosPago}
         interaction.guild,
         canalDestino.id
       );
+
+      mesasData.delete(canalDestino.id);
 
       await canalDestino.send(
         "✅ Registro guardado. La mesa se cerrará en 3 segundos."
@@ -878,6 +1088,8 @@ async function crearCanalPrivado(
     .replace(/[^a-z0-9-]/g, "")
     .slice(0, 80);
 
+  // Al crearse, SOLO ven el canal los 2 jugadores y el bot.
+  // El intermediario que tome la fila recibe acceso después.
   const canal = await guild.channels.create({
     name: `🃏┃${nombres}`,
     type: ChannelType.GuildText,
@@ -891,30 +1103,26 @@ async function crearCanalPrivado(
         ],
       },
       {
-        id: STAFF_ROLE_ID,
+        id: guild.members.me.id,
         allow: [
-          PermissionsBitField.Flags.ViewChannel,
-          PermissionsBitField.Flags.SendMessages,
-          PermissionsBitField.Flags.ReadMessageHistory,
-        ],
-      },
-      {
-        id: EXTRA_MOD_ROLE_ID,
-        allow: [
-          PermissionsBitField.Flags.ViewChannel,
-          PermissionsBitField.Flags.SendMessages,
-          PermissionsBitField.Flags.ReadMessageHistory,
+          ...PERMISOS_MESA,
+          PermissionsBitField.Flags.ManageChannels,
         ],
       },
       ...jugadores.map((id) => ({
         id,
-        allow: [
-          PermissionsBitField.Flags.ViewChannel,
-          PermissionsBitField.Flags.SendMessages,
-          PermissionsBitField.Flags.ReadMessageHistory,
-        ],
+        allow: PERMISOS_MESA,
       })),
     ],
+  });
+
+  mesasData.set(canal.id, {
+    jugadores,
+    intermediarioId: null,
+    companeros: {
+      [jugadores[0]]: [],
+      [jugadores[1]]: [],
+    },
   });
 
   // ===================================================
@@ -937,14 +1145,18 @@ async function crearCanalPrivado(
     );
 
   await canal.send({
-    content:
-      `${jugadores.map((id) => `<@${id}>`).join(" ")} | ` +
-      `<@&${STAFF_ROLE_ID}> <@&${EXTRA_MOD_ROLE_ID}>`,
+    content: jugadores.map((id) => `<@${id}>`).join(" "),
 
     embeds: [embedMatch],
 
     components: [
       new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId("agregar_companero")
+          .setLabel("AGREGAR COMPAÑERO")
+          .setEmoji("➕")
+          .setStyle(ButtonStyle.Primary),
+
         new ButtonBuilder()
           .setCustomId("cerrar_partida")
           .setLabel("LEVANTAR MESA")
