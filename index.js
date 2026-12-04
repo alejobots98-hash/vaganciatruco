@@ -3,6 +3,7 @@ require("dotenv").config();
 const {
   Client,
   GatewayIntentBits,
+  Options,
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
@@ -24,6 +25,14 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
   ],
+  makeCache: Options.cacheWithLimits({
+    MessageManager: 25,
+    GuildMemberManager: 200,
+    UserManager: 200,
+    ThreadManager: 0,
+    ReactionManager: 0,
+    PresenceManager: 0,
+  }),
 });
 
 // =====================================================
@@ -182,6 +191,22 @@ function puedeCerrarMesa(member, canalId) {
 }
 
 // =====================================================
+// HELPERS DE CANAL
+// =====================================================
+
+async function obtenerCanalTexto(guild, channelId) {
+  const cached =
+    guild.channels.cache.get(channelId) ||
+    client.channels.cache.get(channelId);
+  if (cached?.isTextBased()) return cached;
+
+  const fetched = await guild.channels
+    .fetch(channelId)
+    .catch(() => null);
+  return fetched?.isTextBased() ? fetched : null;
+}
+
+// =====================================================
 // EMBED DE PAGOS Y REGLAS
 // =====================================================
 
@@ -329,12 +354,12 @@ async function avisarIntermediarios(
   canal
 ) {
   try {
-    const canalIntermediarios =
-      await interaction.guild.channels.fetch(
-        CANAL_INTERMEDIARIOS_ID
-      );
+    const canalIntermediarios = await obtenerCanalTexto(
+      interaction.guild,
+      CANAL_INTERMEDIARIOS_ID
+    );
 
-    if (!canalIntermediarios?.isTextBased()) {
+    if (!canalIntermediarios) {
       throw new Error(
         "El canal de intermediarios no existe o no es de texto."
       );
@@ -412,12 +437,12 @@ async function borrarAvisoIntermediario(
   if (!fila) return;
 
   try {
-    const canalIntermediarios =
-      await guild.channels.fetch(
-        CANAL_INTERMEDIARIOS_ID
-      );
+    const canalIntermediarios = await obtenerCanalTexto(
+      guild,
+      CANAL_INTERMEDIARIOS_ID
+    );
 
-    if (canalIntermediarios?.isTextBased()) {
+    if (canalIntermediarios) {
       const aviso =
         await canalIntermediarios.messages
           .fetch(fila.mensajeId)
@@ -436,6 +461,18 @@ async function borrarAvisoIntermediario(
 
   filasIntermediarios.delete(canalId);
 }
+
+// =====================================================
+// LIMPIEZA DE FILAS BORRADAS
+// =====================================================
+
+client.on("messageDelete", (msg) => {
+  estadosFilas.delete(msg.id);
+});
+
+client.on("messageDeleteBulk", (msgs) => {
+  msgs.forEach((m) => estadosFilas.delete(m.id));
+});
 
 // =====================================================
 // COMANDOS DE MENSAJES
@@ -528,15 +565,12 @@ client.on("messageCreate", async (message) => {
           }
         );
 
-      const logChannel =
-        await message.guild.channels.fetch(
-          LOG_CHANNEL_ID
-        );
+      const logChannel = await obtenerCanalTexto(
+        message.guild,
+        LOG_CHANNEL_ID
+      );
 
-      if (
-        !logChannel ||
-        !logChannel.isTextBased()
-      ) {
+      if (!logChannel) {
         throw new Error(
           "El canal de logs no existe o no es de texto."
         );
@@ -773,10 +807,10 @@ client.on("interactionCreate", async (interaction) => {
     // Se reserva la fila enseguida para evitar que dos la tomen a la vez
     fila.intermediarioId = interaction.user.id;
 
-    const canalPartida =
-      await interaction.guild.channels.fetch(
-        canalId
-      ).catch(() => null);
+    const canalPartida = await obtenerCanalTexto(
+      interaction.guild,
+      canalId
+    );
 
     if (!canalPartida) {
       filasIntermediarios.delete(canalId);
@@ -900,15 +934,12 @@ ${datosPago}
           }
         );
 
-      const logChannel =
-        await interaction.guild.channels.fetch(
-          LOG_CHANNEL_ID
-        );
+      const logChannel = await obtenerCanalTexto(
+        interaction.guild,
+        LOG_CHANNEL_ID
+      );
 
-      if (
-        !logChannel ||
-        !logChannel.isTextBased()
-      ) {
+      if (!logChannel) {
         throw new Error("Canal de logs no encontrado.");
       }
 
