@@ -146,6 +146,14 @@ const METODOS_INTERMEDIARIOS = {
     nombre: "Emanuel Nahir Silva",
     alias: "0800.nx",
   },
+
+  "835682598398853151": {
+    banco: "Naranja X",
+    nombre: "Valentina Fernandez",
+    alias: "Valfernandez7",
+    link:
+      "https://onetouch.astropay.com/payment?external_reference_id=C4eOqcgbkW08U8lVwmtMz8VuQ0TJfj1j",
+  },
 };
 
 // =====================================================
